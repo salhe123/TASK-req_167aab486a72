@@ -1,0 +1,80 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+    depends_on:
+      app:
+        condition: service_started
+    ports:
+      - "80:80"
+    volumes:
+      - ./:/var/www/html:ro
+    networks:
+      - lexroute
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+      args:
+        WWW_UID: ${WWW_UID:-33}
+        WWW_GID: ${WWW_GID:-33}
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: ${DB_DATABASE:-lexroute}
+      DB_USERNAME: ${DB_USERNAME:-lexroute}
+      DB_PASSWORD_FILE: /run/secrets/db_password
+      KEK_PATH: /run/secrets/kek
+    volumes:
+      - ./:/var/www/html
+      - photo_storage:/var/www/html/storage/app/photos
+      - question_assets:/var/www/html/storage/app/question_assets
+    secrets:
+      - db_password
+      - kek
+    networks:
+      - lexroute
+
+  db:
+    build:
+      context: .
+      dockerfile: docker/db.Dockerfile
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-lexroute}
+      POSTGRES_USER: ${DB_USERNAME:-lexroute}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - backup_volume:/var/backups/lexroute
+    secrets:
+      - db_password
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME:-lexroute} -d ${DB_DATABASE:-lexroute}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - lexroute
+
+secrets:
+  db_password:
+    file: ./docker/secrets/db_password
+  kek:
+    file: ./docker/secrets/kek
+
+volumes:
+  db_data:
+  photo_storage:
+  question_assets:
+  backup_volume:
+
+networks:
+  lexroute:
+    driver: bridge

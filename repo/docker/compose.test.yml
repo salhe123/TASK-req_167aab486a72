@@ -1,0 +1,96 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: docker/app.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &app_env
+      APP_ENV: testing
+      APP_KEY: "base64:QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE="
+      APP_CIPHER: "AES-256-CBC"
+      APP_DEBUG: "false"
+      APP_URL: http://app_web
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: lexroute_test
+      DB_USERNAME: lexroute
+      DB_PASSWORD: lexroute_test_pwd
+      KEK_PATH: /run/secrets/kek
+      DUSK_DRIVER_URL: http://chrome:4444
+      # npm writes its cache + lockfile metadata to $HOME/.npm by default.
+      # The Dockerfile only chowns /var/www/html to www-data, so /var/www/.npm
+      # is root-owned and `npm install` fails with EACCES. Redirect the cache
+      # (and HOME itself) to /tmp which is world-writable in the base image.
+      HOME: /tmp
+      npm_config_cache: /tmp/.npm
+    volumes:
+      - ..:/var/www/html
+    secrets:
+      - kek
+    networks:
+      - lexroute_test
+
+  # Long-running HTTP server the Dusk browser hits. PHP's built-in server is
+  # intentionally minimal — it's single-threaded but sufficient for Dusk which
+  # drives one browser session at a time.
+  app_web:
+    build:
+      context: ..
+      dockerfile: docker/app.Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: *app_env
+    command: ["php", "-S", "0.0.0.0:80", "-t", "public"]
+    volumes:
+      - ..:/var/www/html
+    secrets:
+      - kek
+    networks:
+      - lexroute_test
+    expose:
+      - "80"
+
+  db:
+    build:
+      context: ..
+      dockerfile: docker/db.Dockerfile
+    environment:
+      POSTGRES_DB: lexroute_test
+      POSTGRES_USER: lexroute
+      POSTGRES_PASSWORD: lexroute_test_pwd
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lexroute -d lexroute_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks:
+      - lexroute_test
+
+  chrome:
+    # `selenium/standalone-chrome` only ships amd64 manifests, so pulling on
+    # an Apple Silicon / arm64 host fails with "no matching manifest".
+    # `seleniarm/standalone-chromium` is the official ARM-native mirror and
+    # exposes the same `:4444/status` + W3C endpoints, so Dusk works against
+    # either image unchanged.
+    image: seleniarm/standalone-chromium:latest
+    shm_size: "2gb"
+    networks:
+      - lexroute_test
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:4444/status"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+secrets:
+  kek:
+    file: ./secrets/kek.test
+
+networks:
+  lexroute_test:
+    driver: bridge
